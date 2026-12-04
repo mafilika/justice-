@@ -85,6 +85,39 @@ export default async (req, context) => {
       await clearHits("login", ip);
       return json({ ok: true, email: a.email }, 200, { "set-cookie": makeCookie(a) });
     }
+
+
+    if (method === "POST" && route === "/recover") {
+      if (await tooMany("admin-recovery", ip, 5, 60))
+        return fail(429, "Too many recovery attempts. Try again later.");
+
+      await hit("admin-recovery", ip);
+
+      const b = (await readJson(req)) || {};
+      const expected = process.env.ADMIN_RECOVERY_SECRET || "";
+      const email = clean(b.email, 150).toLowerCase();
+      const recoverySecret = String(b.recoverySecret || "");
+      const pw = String(b.newPassword || "");
+
+      if (expected.length < 32 || !safeEqual(recoverySecret, expected))
+        return fail(403, "Invalid recovery credentials.");
+
+      if (pw.length < 12)
+        return fail(400, "Password must be at least 12 characters.");
+
+      const a = await getAdmin();
+
+      if (!a || a.email !== email)
+        return fail(403, "Invalid recovery credentials.");
+
+      const hash = await hashPassword(pw);
+
+      await saveAdmin({ ...a, pass_hash: hash });
+      await clearHits("admin-recovery", ip);
+
+      return json({ ok: true });
+    }
+
     if (method === "POST" && route === "/logout") return json({ ok: true }, 200, { "set-cookie": clearCookie() });
 
     // ---- Everything below requires a valid session ----
